@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4
+
+- Shorten the Repair issue for room sensors whose rooms are no longer on the map.
+- Full suite: 250 passed on Home Assistant 2026.10.4 / Python 3.14.10 (plus 48 unittest subtests).
+
 ## 0.6.3
 
 - Fix duplicate rooms in the area mapping Repair after a restart, and K10+ map refreshes failing with "Vacuum session has not been authorized". At startup the status poll and the room refresh set up the K10+ connection at the same time; one could be handed a connection that was not yet authorized, so the first room refresh failed. Until it was retried, the room list was rebuilt from every room sensor ever created, including rooms from earlier maps, which raised the area mapping Repair with old and new copies of the same rooms. The connection is now set up once, the K10+ room list is saved after every refresh, and the area mapping Repair waits until the vacuum has reported its rooms.
