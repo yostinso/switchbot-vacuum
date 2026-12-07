@@ -52,6 +52,17 @@
           }
         }
       }
+    },
+    "stale_room_sensors": {
+      "title": "Remove room sensors for rooms no longer on {name}'s map",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Remove room sensors for rooms no longer on {name}'s map",
+            "description": "{count} room sensors are for rooms that are not on the vacuum's current map: {rooms}. They are left over from an earlier map, or from rooms that were merged, split or redivided in the SwitchBot app. Submit to remove them, or ignore to keep them. If you switch back to a map with those rooms, their sensors are created again."
+          }
+        }
+      }
     }
   }
 }

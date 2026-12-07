@@ -1,5 +1,6 @@
 """Focused checks using Home Assistant's real Python runtime and fake services."""
 
+import asyncio
 import sys
 import time
 from datetime import timedelta
@@ -167,6 +168,7 @@ class K10EntityTests(unittest.IsolatedAsyncioTestCase):
         coordinator.device_mac = "SECONDDEVICE"
         coordinator._k10_group_id = None
         coordinator._k10_api = None
+        coordinator._k10_api_lock = asyncio.Lock()
         coordinator._uuid = "fake-installation"
         coordinator.access_token = "fake-account-token"
         coordinator.wonderlab_endpoint = "https://wonderlabs.eu.api.switchbot.net"
@@ -191,6 +193,43 @@ class K10EntityTests(unittest.IsolatedAsyncioTestCase):
         api.on_map_downloaded(stored)
         coordinator._k10_map_store.async_delay_save.assert_called_once()
         self.assertEqual(coordinator._k10_map_store.async_delay_save.call_args[0][0](), stored)
+
+    async def test_concurrent_callers_share_one_authorized_client(self):
+        # At startup the status poll and the background room refresh authorize at
+        # once; a second client must not replace the first before it is authorized.
+        coordinator = object.__new__(coordinator_module.SwitchBotS10Coordinator)
+        coordinator.entry = SimpleNamespace(data={"device_type": DEVICE_TYPE_K10})
+        coordinator.device_mac = "FAKEDEVICE"
+        coordinator._k10_group_id = "family"
+        coordinator._k10_api = None
+        coordinator._k10_api_lock = asyncio.Lock()
+        coordinator._uuid = "fake-installation"
+        coordinator.access_token = "fake-account-token"
+        coordinator.wonderlab_endpoint = "https://wonderlabs.us.api.switchbot.net"
+        coordinator._ensure_token = AsyncMock()
+        coordinator._get_product_key = AsyncMock(return_value="product")
+
+        async def load():
+            await asyncio.sleep(0)
+        coordinator._k10_map_store = MagicMock(async_load=AsyncMock(side_effect=load))
+
+        def new_client(*args):
+            client = MagicMock(token=None)
+
+            async def authorize(*args):
+                await asyncio.sleep(0)
+                client.token = "fake-vacuum-token"
+            client.authorize = AsyncMock(side_effect=authorize)
+            return client
+
+        with patch.object(coordinator_module, "K10Api", side_effect=new_client) as make:
+            first, second = await asyncio.gather(
+                coordinator._authorize_k10_api(MagicMock()),
+                coordinator._authorize_k10_api(MagicMock()),
+            )
+        make.assert_called_once()
+        self.assertIs(first, second)
+        self.assertEqual(first.token, "fake-vacuum-token")
 
     async def test_confirmed_room_start_keeps_cleaning_until_periodic_status(self):
         coordinator = self.coordinator()

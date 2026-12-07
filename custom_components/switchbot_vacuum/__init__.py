@@ -9,7 +9,11 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .coordinator import SwitchBotS10Coordinator, k10_map_store
-from .repairs import async_offer_to_hide_room_sensors, async_remove_room_sensors_issue
+from .repairs import (
+    async_offer_to_hide_room_sensors,
+    async_remove_room_sensors_issue,
+    async_remove_stale_room_sensors_issue,
+)
 
 PLATFORMS: list[Platform] = [
     Platform.VACUUM, Platform.SENSOR, Platform.BINARY_SENSOR,
@@ -51,6 +55,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.data[DOMAIN][entry.entry_id].async_stop_maps()
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id)
+        # Raised again after the next room refresh if it still applies.
+        async_remove_stale_room_sensors_issue(hass, entry)
     return unload_ok
 
 

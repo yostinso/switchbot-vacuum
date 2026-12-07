@@ -169,6 +169,8 @@ Both entities expose `error_code` (raw integer) and `error_type`/`error_descript
 
 Each room discovered from the vacuum's map gets a sensor entity (e.g. `sensor.kitchen`, `sensor.bedroom`). These are diagnostic entities (disabled by default), because rooms are already available for area cleaning, in the vacuum's `rooms` attribute and on the map. Non-diagnostic room sensors created by earlier versions are converted to (enabled) diagnostic entities when upgrading. After upgrading, a Repair prompt is created to disable/hide them (you can ignore it to keep them.) The sensor value is the room name, and the `room_id` attribute contains the internal ID (S10: e.g. `ROOM_013`; K10+: e.g. `room1`).
 
+K10+ room IDs belong to one map, so switching maps or merging, splitting or redividing rooms in the SwitchBot app leaves sensors for rooms that are no longer on the current map. When that happens, a Repair issue offers to remove those sensors (you can ignore it to keep them). If you switch back to a map with those rooms, their sensors are created again.
+
 ```yaml
 # Get room ID for use in clean_rooms service
 {{ state_attr('sensor.kitchen', 'room_id') }}

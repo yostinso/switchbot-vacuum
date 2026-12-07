@@ -24,6 +24,7 @@ def coordinator(device_type=DEVICE_TYPE_K10, rooms=None):
     c.device_mac = "FAKEDEVICE"
     c.device_name = "Robovac"
     c.rooms = {"room1": "Kitchen", "room2": "Den"} if rooms is None else rooms
+    c.rooms_confirmed = True
     c.data = {"firmware": "", "work_status": 7, "rooms": c.rooms}
     c.async_clean_k10_rooms = AsyncMock()
     c.async_send_command = AsyncMock()
@@ -99,6 +100,14 @@ class RoomChangeTests(unittest.TestCase):
         entity._async_check_room_changes()
         entity.async_create_segments_issue.assert_not_called()
 
+    def test_no_issue_until_the_vacuum_reports_rooms(self):
+        # Rooms restored at startup can hold rooms from earlier maps.
+        entity = self.entity({"room1": "Kitchen", "room9": "Kitchen"})
+        entity.coordinator.rooms_confirmed = False
+        mapped(entity, ["room1"])
+        entity._async_check_room_changes()
+        entity.async_create_segments_issue.assert_not_called()
+
     def test_renamed_room_keeps_mapping(self):
         entity = self.entity({"room1": "Galley", "room2": "Den"})
         mapped(entity, ["room1", "room2"])
@@ -119,3 +128,15 @@ class RoomSensorVisibilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoomSensorRemovalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_removed_room_sensor_can_be_added_again(self):
+        from custom_components.switchbot_vacuum import sensor
+
+        known = {"room1", "room2"}
+        entity = sensor.SwitchBotRoomSensor(
+            coordinator(), "room1", "Kitchen", on_remove=known.discard
+        )
+        await entity.async_will_remove_from_hass()
+        self.assertEqual(known, {"room2"})

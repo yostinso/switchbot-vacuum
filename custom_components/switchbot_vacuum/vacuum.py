@@ -386,6 +386,8 @@ class SwitchBotS10Vacuum(CoordinatorEntity[SwitchBotS10Coordinator], StateVacuum
         if (
             VacuumEntityFeature.CLEAN_AREA not in self.supported_features
             or self.registry_entry is None
+            # Rooms restored at startup can be out of date: wait for the vacuum's.
+            or not self.coordinator.rooms_confirmed
             or not self.coordinator.rooms
         ):
             return

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from homeassistant.components.sensor import (
@@ -106,7 +107,9 @@ async def async_setup_entry(
             if room_id not in known_room_ids:
                 known_room_ids.add(room_id)
                 new_entities.append(
-                    SwitchBotRoomSensor(coordinator, room_id, room_name)
+                    SwitchBotRoomSensor(
+                        coordinator, room_id, room_name, on_remove=known_room_ids.discard
+                    )
                 )
         if new_entities:
             async_add_entities(new_entities)
@@ -200,10 +203,12 @@ class SwitchBotRoomSensor(CoordinatorEntity[SwitchBotS10Coordinator], SensorEnti
         coordinator: SwitchBotS10Coordinator,
         room_id: str,
         room_name: str,
+        on_remove: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
         self._room_id = room_id
+        self._on_remove = on_remove
         self._attr_unique_id = f"{coordinator.device_mac}_room_{room_id}"
         self._attr_name = room_name
         self._attr_icon = "mdi:floor-plan"
@@ -221,6 +226,12 @@ class SwitchBotRoomSensor(CoordinatorEntity[SwitchBotS10Coordinator], SensorEnti
     def extra_state_attributes(self) -> dict[str, str]:
         """Return room ID as attribute."""
         return {"room_id": self._room_id}
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Let the platform add this room's sensor again if the room comes back."""
+        await super().async_will_remove_from_hass()
+        if self._on_remove is not None:
+            self._on_remove(self._room_id)
 
 
 class SwitchBotCleanSummarySensor(CoordinatorEntity[SwitchBotS10Coordinator], SensorEntity):

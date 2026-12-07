@@ -332,7 +332,10 @@ def fake_coordinator(**extra):
     hass.async_add_executor_job = AsyncMock(side_effect=run)
     coordinator = object.__new__(coordinator_module.SwitchBotS10Coordinator)
     coordinator.hass = hass
-    coordinator.entry = SimpleNamespace(data={"device_type": DEVICE_TYPE_K10}, options={})
+    coordinator.entry = SimpleNamespace(
+        entry_id="e", title="Robovac", data={"device_type": DEVICE_TYPE_K10}, options={}
+    )
+    coordinator.rooms_confirmed = False
     coordinator.device_mac = "FAKEDEVICE"
     coordinator.wonderlab_endpoint = US
     coordinator.map_data = None
@@ -362,6 +365,9 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                                return_value=MagicMock())
         patcher.start()
         self.addCleanup(patcher.stop)
+        stale = patch.object(coordinator_module, "async_check_stale_room_sensors")
+        self.check_stale = stale.start()
+        self.addCleanup(stale.stop)
 
     def client(self, record):
         client = MagicMock()
@@ -377,6 +383,26 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(coordinator.map_refreshed_at)
         self.assertEqual(coordinator.map_updated, coordinator.map_refreshed_at)
         self.assertIsNone(coordinator.k10_last_error)
+
+    async def test_room_refresh_confirms_saves_and_checks_room_sensors(self):
+        coordinator = fake_coordinator()
+        coordinator._authorize_k10_api = AsyncMock(return_value=self.client(k10_map_record()))
+        await coordinator.async_refresh_k10_rooms()
+        rooms = {"room1": "Kitchen", "room2": "Den"}
+        self.assertTrue(coordinator.rooms_confirmed)
+        # Saved, so a restart starts from these rooms and not every room sensor ever made.
+        coordinator.hass.config_entries.async_update_entry.assert_called_once_with(
+            coordinator.entry, options={"cached_rooms": rooms})
+        self.check_stale.assert_called_once_with(coordinator.hass, coordinator.entry, rooms)
+
+    async def test_failed_room_refresh_keeps_restored_rooms_unconfirmed(self):
+        coordinator = fake_coordinator(_rooms={"room1": "Kitchen", "room9": "Kitchen"})
+        coordinator._authorize_k10_api = AsyncMock(
+            side_effect=api.K10ProtocolError("Vacuum session has not been authorized"))
+        await coordinator.async_refresh_k10_rooms()
+        self.assertFalse(coordinator.rooms_confirmed)
+        coordinator.hass.config_entries.async_update_entry.assert_not_called()
+        self.check_stale.assert_not_called()
 
     async def test_render_failure_keeps_rooms_and_is_explained(self):
         record = k10_map_record()
@@ -402,6 +428,9 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         coordinator._authorize_k10_api = AsyncMock(return_value=self.client(roomless_record()))
         await coordinator.async_refresh_k10_rooms()
         self.assertEqual(coordinator.rooms, {})
+        self.assertTrue(coordinator.rooms_confirmed)
+        coordinator.hass.config_entries.async_update_entry.assert_called_once_with(
+            coordinator.entry, options={"cached_rooms": {}})
         self.assertEqual(coordinator.map_data["attributes"]["rooms"], {})
         self.assertIsNotNone(coordinator.map_refreshed_at)
         self.assertIsNone(coordinator.k10_last_error)
@@ -588,6 +617,9 @@ class PathCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                                return_value=MagicMock())
         patcher.start()
         self.addCleanup(patcher.stop)
+        stale = patch.object(coordinator_module, "async_check_stale_room_sensors")
+        stale.start()
+        self.addCleanup(stale.stop)
 
     def coordinator(self, **extra):
         coordinator = fake_coordinator(map_data=k10_map.decode_k10_map(k10_map_record()), **extra)

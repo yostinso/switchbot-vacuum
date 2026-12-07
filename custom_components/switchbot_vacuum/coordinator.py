@@ -69,6 +69,7 @@ from .k10_api import (
     room_names,
 )
 from .k10_map import decode_k10_map, parse_pose, parse_track, render_k10_overlay
+from .repairs import async_check_stale_room_sensors
 from .route_data import download_route, render_position
 
 _LOGGER = logging.getLogger(__name__)
@@ -198,6 +199,8 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
         self._uuid: str = str(uuid.uuid4())
         self._token_expiry: float = 0
         self._rooms: dict[str, str] = _restore_rooms(hass, entry)
+        # Whether self._rooms came from the vacuum since startup, not the cache.
+        self.rooms_confirmed = False
         self.map_data: dict[str, Any] | None = None
         self.map_updated: datetime | None = None
         # K10+: when the map was last downloaded and rendered, or why that failed.
@@ -224,6 +227,7 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
         self._last_room_refresh: float = 0
         self._last_room_attempt: float | None = None
         self._k10_api: K10Api | None = None
+        self._k10_api_lock = asyncio.Lock()
         self._k10_group_id: str | None = None
         self._k10_map_store = k10_map_store(hass, entry.entry_id)
 
@@ -452,29 +456,34 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
             return items[0]
 
     async def _authorize_k10_api(self, session: aiohttp.ClientSession) -> K10Api:
-        """Resolve the selected device's family and delegated Qihoo session."""
-        await self._ensure_token()
-        if not self._is_k10() or not self.device_mac:
-            raise K10ProtocolError("Select a K10+ device before using K10 room support")
-        if not self._k10_group_id:
-            devices = await self.async_discover_devices()
-            selected = next((d for d in devices if d["device_mac"] == self.device_mac), None)
-            if not selected or not selected.get("group_id"):
-                raise K10ProtocolError("The selected K10+ has no family identifier")
-            self._k10_group_id = selected["group_id"]
-        if self._k10_api is None:
-            api = K10Api(
-                self.device_mac, await self._get_product_key(), self._uuid.replace("-", "")
+        """Resolve the selected device's family and delegated Qihoo session.
+
+        Serialized: the status poll and the background room refresh both call
+        this at startup, and must share one authorized client.
+        """
+        async with self._k10_api_lock:
+            await self._ensure_token()
+            if not self._is_k10() or not self.device_mac:
+                raise K10ProtocolError("Select a K10+ device before using K10 room support")
+            if not self._k10_group_id:
+                devices = await self.async_discover_devices()
+                selected = next((d for d in devices if d["device_mac"] == self.device_mac), None)
+                if not selected or not selected.get("group_id"):
+                    raise K10ProtocolError("The selected K10+ has no family identifier")
+                self._k10_group_id = selected["group_id"]
+            if self._k10_api is None:
+                api = K10Api(
+                    self.device_mac, await self._get_product_key(), self._uuid.replace("-", "")
+                )
+                api.map_cache = _valid_k10_map_cache(await self._k10_map_store.async_load())
+                api.on_map_downloaded = self._save_k10_map_cache
+                self._k10_api = api
+            if not self.access_token or not self.wonderlab_endpoint:
+                raise K10ProtocolError("SwitchBot account session is unavailable")
+            await self._k10_api.authorize(
+                session, self.wonderlab_endpoint, self.access_token, self._k10_group_id
             )
-            api.map_cache = _valid_k10_map_cache(await self._k10_map_store.async_load())
-            api.on_map_downloaded = self._save_k10_map_cache
-            self._k10_api = api
-        if not self.access_token or not self.wonderlab_endpoint:
-            raise K10ProtocolError("SwitchBot account session is unavailable")
-        await self._k10_api.authorize(
-            session, self.wonderlab_endpoint, self.access_token, self._k10_group_id
-        )
-        return self._k10_api
+            return self._k10_api
 
     def _save_k10_map_cache(self, cache: dict[str, Any]) -> None:
         self._k10_map_store.async_delay_save(lambda: cache, 1)
@@ -540,6 +549,8 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
                 self.k10_last_error = type(exc).__name__
                 _LOGGER.warning("K10+ map refresh failed (%s)", type(exc).__name__)
                 return
+            self._rooms_refreshed()
+            async_check_stale_room_sensors(self.hass, self.entry, self._rooms)
             try:
                 self.map_data = await self.hass.async_add_executor_job(decode_k10_map, map_data)
             except (ValueError, KeyError, TypeError, IndexError) as exc:
@@ -592,6 +603,11 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
             if room_id.startswith("ROOM_"):
                 rooms[room_id] = name
         return rooms
+
+    def _rooms_refreshed(self) -> None:
+        """Record that the vacuum reported self._rooms, and keep them for restarts."""
+        self.rooms_confirmed = True
+        self._persist_rooms()
 
     def _persist_rooms(self) -> None:
         """Persist discovered rooms through HA's config-entry API."""
@@ -846,7 +862,7 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
         if rooms_from_plans and not isinstance(props.get(PROP_MAP_INFO), dict):
             self._rooms = rooms_from_plans
             self._last_room_refresh = time.time()
-            self._persist_rooms()
+            self._rooms_refreshed()
             _LOGGER.info("Loaded %d rooms from room plans property", len(rooms_from_plans))
             return
 
@@ -880,7 +896,7 @@ class SwitchBotS10Coordinator(DataUpdateCoordinator):
             rooms = map_data["rooms"]
             self._rooms = rooms
             self._last_room_refresh = time.time()
-            self._persist_rooms()
+            self._rooms_refreshed()
             _LOGGER.info("Loaded %d rooms from map", len(rooms))
             await self.async_refresh_last_route(force=True)
 
