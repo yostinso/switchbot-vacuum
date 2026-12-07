@@ -87,9 +87,7 @@ def async_check_stale_room_sensors(
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_STALE_ROOM_SENSORS,
-            translation_placeholders={
-                "name": entry.title, "count": str(len(stale)), "rooms": ", ".join(names),
-            },
+            translation_placeholders={"name": entry.title, "rooms": ", ".join(names)},
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, _stale_issue_id(entry))

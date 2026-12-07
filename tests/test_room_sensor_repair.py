@@ -148,10 +148,8 @@ def test_stale_room_sensors_raise_a_repair(registry):
     assert kwargs["is_fixable"] and not kwargs["is_persistent"]
     assert kwargs["data"] == {"entry_id": "e"}
     assert kwargs["translation_key"] == "stale_room_sensors"
-    # Enabled or not, both leftover sensors count; their names are listed once.
-    assert kwargs["translation_placeholders"] == {
-        "name": "Robovac", "count": "2", "rooms": "Bathroom",
-    }
+    # Enabled or not, both leftover sensors count; their room is listed once.
+    assert kwargs["translation_placeholders"] == {"name": "Robovac", "rooms": "Bathroom"}
 
 
 def test_no_stale_room_sensors_clears_the_repair(registry):
